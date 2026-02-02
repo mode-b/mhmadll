@@ -1,0 +1,1356 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>نظام الحضور - يعمل Offline & Online</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.5.4/socket.io.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jsqr/1.4.0/jsQR.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@300;400;500;700;900&display=swap" rel="stylesheet">
+    <style>
+        * { font-family: 'Tajawal', sans-serif; }
+        
+        body {
+            background: linear-gradient(135deg, #080c14 0%, #0f172a 50%, #1e293b 100%);
+            min-height: 100vh;
+        }
+
+        .glass-panel {
+            background: rgba(30, 41, 59, 0.8);
+            backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .input-field {
+            background: rgba(15, 23, 42, 0.9);
+            border: 1px solid rgba(56, 189, 248, 0.3);
+            transition: all 0.3s;
+        }
+
+        .input-field:focus {
+            border-color: #38bdf8;
+            box-shadow: 0 0 20px rgba(56, 189, 248, 0.4);
+            outline: none;
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
+            transition: all 0.3s;
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 30px rgba(14, 165, 233, 0.4);
+        }
+
+        #qr-reader {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            overflow: hidden;
+        }
+
+        #qr-video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .qr-overlay {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 250px;
+            height: 250px;
+            border: 3px solid #10b981;
+            border-radius: 20px;
+            box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.7);
+        }
+
+        .qr-corners {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+        }
+
+        .corner {
+            position: absolute;
+            width: 30px;
+            height: 30px;
+            border-color: #10b981;
+            border-style: solid;
+            border-width: 0;
+        }
+
+        .corner-tl { top: -3px; left: -3px; border-top-width: 5px; border-left-width: 5px; }
+        .corner-tr { top: -3px; right: -3px; border-top-width: 5px; border-right-width: 5px; }
+        .corner-bl { bottom: -3px; left: -3px; border-bottom-width: 5px; border-left-width: 5px; }
+        .corner-br { bottom: -3px; right: -3px; border-bottom-width: 5px; border-right-width: 5px; }
+
+        .scan-line {
+            position: absolute;
+            width: 100%;
+            height: 3px;
+            background: #10b981;
+            box-shadow: 0 0 10px #10b981, 0 0 20px #10b981;
+            animation: scan 2s linear infinite;
+            top: 0;
+        }
+
+        @keyframes scan {
+            0% { top: 0; opacity: 0; }
+            10% { opacity: 1; }
+            90% { opacity: 1; }
+            100% { top: 100%; opacity: 0; }
+        }
+
+        .hidden-section { display: none; }
+        .visible { display: block !important; animation: fadeIn 0.5s; }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .role-card {
+            transition: all 0.3s;
+            cursor: pointer;
+        }
+
+        .role-card:hover, .role-card.active {
+            transform: scale(1.05);
+            border-color: #38bdf8;
+            box-shadow: 0 0 30px rgba(56, 189, 248, 0.3);
+        }
+
+        .qr-display {
+            background: white;
+            padding: 20px;
+            border-radius: 15px;
+            display: inline-block;
+        }
+
+        .notification {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%) translateY(-100px);
+            background: rgba(16, 185, 129, 0.95);
+            color: white;
+            padding: 15px 30px;
+            border-radius: 50px;
+            font-weight: bold;
+            z-index: 1000;
+            transition: transform 0.5s;
+            backdrop-filter: blur(10px);
+        }
+
+        .notification.show { transform: translateX(-50%) translateY(0); }
+        .notification.error { background: rgba(239, 68, 68, 0.95); }
+
+        .connection-status {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-size: 12px;
+            z-index: 100;
+            cursor: pointer;
+        }
+
+        .connection-status.online {
+            background: rgba(16, 185, 129, 0.2);
+            color: #10b981;
+            border: 1px solid #10b981;
+        }
+
+        .connection-status.offline {
+            background: rgba(239, 68, 68, 0.2);
+            color: #ef4444;
+            border: 1px solid #ef4444;
+        }
+
+        .connection-status.syncing {
+            background: rgba(245, 158, 11, 0.2);
+            color: #f59e0b;
+            border: 1px solid #f59e0b;
+            animation: pulse 1s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .zoom-controls {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            display: flex;
+            gap: 10px;
+            z-index: 50;
+        }
+
+        .zoom-btn {
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            background: rgba(15, 23, 42, 0.9);
+            border: 2px solid #38bdf8;
+            color: #38bdf8;
+            font-size: 24px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .zoom-btn:hover {
+            background: #38bdf8;
+            color: #0f172a;
+            transform: scale(1.1);
+        }
+
+        .teacher-card {
+            transition: all 0.3s;
+            animation: slideIn 0.5s;
+        }
+
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateX(-20px); }
+            to { opacity: 1; transform: translateX(0); }
+        }
+
+        .sync-badge {
+            position: absolute;
+            top: -5px;
+            right: -5px;
+            width: 20px;
+            height: 20px;
+            background: #f59e0b;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            color: white;
+            font-weight: bold;
+        }
+
+        .pending-sync {
+            background: rgba(245, 158, 11, 0.1);
+            border: 1px solid rgba(245, 158, 11, 0.5);
+        }
+
+        .mode-indicator {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-size: 12px;
+            z-index: 100;
+        }
+
+        .mode-indicator.local {
+            background: rgba(99, 102, 241, 0.2);
+            color: #818cf8;
+            border: 1px solid #818cf8;
+        }
+
+        .mode-indicator.server {
+            background: rgba(16, 185, 129, 0.2);
+            color: #10b981;
+            border: 1px solid #10b981;
+        }
+    </style>
+<base target="_blank">
+</head>
+<body class="text-slate-200">
+
+    <!-- Connection Status -->
+    <div id="connStatus" class="connection-status offline" onclick="toggleConnectionMode()">
+        <span class="inline-block w-2 h-2 rounded-full bg-current mr-2" id="connDot"></span>
+        <span id="connText">وضع محلي (Offline)</span>
+        <span id="pendingCount" class="sync-badge hidden">0</span>
+    </div>
+
+    <!-- Mode Indicator -->
+    <div id="modeIndicator" class="mode-indicator local">
+        💾 العمل Offline - البيانات محلية
+    </div>
+
+    <!-- Notification -->
+    <div id="notification" class="notification">تمت العملية بنجاح!</div>
+
+    <!-- Server Config Modal -->
+    <div id="serverConfig" class="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4">
+        <div class="glass-panel rounded-2xl p-8 w-full max-w-md">
+            <h2 class="text-2xl font-bold mb-6 text-cyan-400 text-center">إعدادات الاتصال</h2>
+            
+            <div class="space-y-4 mb-6">
+                <label class="flex items-center gap-3 p-4 rounded-xl border border-slate-700 cursor-pointer hover:bg-slate-800 transition">
+                    <input type="radio" name="mode" value="local" checked onchange="toggleMode('local')" class="w-5 h-5 text-cyan-400">
+                    <div>
+                        <div class="font-bold">💾 وضع Offline (محلي)</div>
+                        <div class="text-sm text-slate-400">البيانات تُحفظ في المتصفح فقط</div>
+                    </div>
+                </label>
+                
+                <label class="flex items-center gap-3 p-4 rounded-xl border border-slate-700 cursor-pointer hover:bg-slate-800 transition">
+                    <input type="radio" name="mode" value="server" onchange="toggleMode('server')" class="w-5 h-5 text-cyan-400">
+                    <div>
+                        <div class="font-bold">🌐 الاتصال بخادم</div>
+                        <div class="text-sm text-slate-400">مشاركة البيانات مع الآخرين</div>
+                    </div>
+                </label>
+            </div>
+
+            <div id="serverInput" class="hidden space-y-4">
+                <input type="text" id="serverUrl" placeholder="http://localhost:3000" 
+                       class="input-field w-full p-4 rounded-xl text-left" dir="ltr">
+            </div>
+
+            <button onclick="startApp()" class="btn-primary w-full py-4 rounded-xl font-bold text-lg mt-6">
+                بدء التشغيل
+            </button>
+        </div>
+    </div>
+
+    <!-- Login Section -->
+    <section id="loginSection" class="min-h-screen flex items-center justify-center p-4 hidden">
+        <div class="glass-panel rounded-3xl p-8 w-full max-w-4xl">
+            <div class="text-center mb-10">
+                <h1 class="text-5xl font-black mb-4 bg-gradient-to-r from-cyan-400 to-blue-600 bg-clip-text text-transparent">
+                    نظام الحضور الذكي
+                </h1>
+                <p class="text-slate-400 text-lg" id="modeDisplay">وضع العمل المحلي</p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
+                <div class="role-card glass-panel rounded-2xl p-6 text-center border-2 border-transparent" onclick="selectRole('student')">
+                    <div class="w-20 h-20 mx-auto mb-4 rounded-full bg-gradient-to-br from-emerald-400 to-emerald-600 flex items-center justify-center text-4xl">
+                        🎓
+                    </div>
+                    <h3 class="text-xl font-bold mb-2">طالب</h3>
+                    <p class="text-sm text-slate-400">مسح QR للحضور</p>
+                </div>
+
+                <div class="role-card glass-panel rounded-2xl p-6 text-center border-2 border-transparent" onclick="selectRole('teacher')">
+                    <div class="w-20 h-20 mx-auto mb-4 rounded-full bg-gradient-to-br from-violet-400 to-violet-600 flex items-center justify-center text-4xl">
+                        👨‍🏫
+                    </div>
+                    <h3 class="text-xl font-bold mb-2">أستاذ</h3>
+                    <p class="text-sm text-slate-400">إنشاء QR يومي</p>
+                </div>
+
+                <div class="role-card glass-panel rounded-2xl p-6 text-center border-2 border-transparent" onclick="selectRole('developer')">
+                    <div class="w-20 h-20 mx-auto mb-4 rounded-full bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center text-4xl">
+                        ⚡
+                    </div>
+                    <h3 class="text-xl font-bold mb-2">مطور</h3>
+                    <p class="text-sm text-slate-400">إدارة النظام</p>
+                </div>
+            </div>
+
+            <div id="loginForms" class="hidden">
+                <!-- Student -->
+                <div id="studentLogin" class="hidden-section">
+                    <div class="glass-panel rounded-2xl p-6">
+                        <h3 class="text-2xl font-bold mb-6 text-center text-emerald-400">بوابة الطالب</h3>
+                        <div class="space-y-4">
+                            <input type="text" id="studentFullName" placeholder="الاسم الثلاثي" class="input-field w-full p-4 rounded-xl">
+                            <input type="text" id="studentUsername" placeholder="اسم المستخدم" class="input-field w-full p-4 rounded-xl">
+                            <input type="password" id="studentPassword" placeholder="كلمة المرور" class="input-field w-full p-4 rounded-xl">
+                            <button onclick="registerStudent()" class="btn-primary w-full py-4 rounded-xl font-bold text-lg bg-gradient-to-r from-emerald-500 to-teal-600">
+                                دخول / تسجيل
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Teacher -->
+                <div id="teacherLogin" class="hidden-section">
+                    <div class="glass-panel rounded-2xl p-6">
+                        <h3 class="text-2xl font-bold mb-6 text-center text-violet-400">بوابة الأستاذ</h3>
+                        <div class="space-y-4">
+                            <input type="text" id="teacherUsername" placeholder="اسم المستخدم" class="input-field w-full p-4 rounded-xl">
+                            <input type="password" id="teacherPassword" placeholder="كلمة المرور" class="input-field w-full p-4 rounded-xl">
+                            <button onclick="loginTeacher()" class="btn-primary w-full py-4 rounded-xl font-bold text-lg bg-gradient-to-r from-violet-500 to-purple-600">
+                                تسجيل الدخول
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Developer -->
+                <div id="developerLogin" class="hidden-section">
+                    <div class="glass-panel rounded-2xl p-6">
+                        <h3 class="text-2xl font-bold mb-6 text-center text-amber-400">بوابة المطور</h3>
+                        <div class="space-y-4">
+                            <input type="text" id="devUsername" placeholder="اسم المستخدم" class="input-field w-full p-4 rounded-xl">
+                            <input type="password" id="devPassword" placeholder="كلمة المرور" class="input-field w-full p-4 rounded-xl">
+                            <button onclick="loginDeveloper()" class="btn-primary w-full py-4 rounded-xl font-bold text-lg bg-gradient-to-r from-amber-500 to-orange-600">
+                                تسجيل الدخول
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Developer Dashboard -->
+    <section id="developerDashboard" class="hidden-section min-h-screen p-4">
+        <div class="glass-panel rounded-3xl p-6 w-full max-w-6xl mx-auto">
+            <div class="flex justify-between items-center mb-8 flex-wrap gap-4">
+                <button onclick="logout()" class="px-6 py-2 rounded-full bg-red-500/20 text-red-400 border border-red-500/50 hover:bg-red-500/30 transition">
+                    تسجيل الخروج
+                </button>
+                <div class="text-center">
+                    <h2 class="text-3xl font-bold text-amber-400">لوحة تحكم المطور</h2>
+                    <p class="text-sm text-slate-400 mt-1" id="devModeText">وضع محلي - البيانات في هذا الجهاز فقط</p>
+                </div>
+                <div class="flex gap-2">
+                    <button onclick="syncWithServer()" id="syncBtn" class="hidden px-4 py-2 rounded-full bg-cyan-500/20 text-cyan-400 border border-cyan-500/50 hover:bg-cyan-500/30 transition text-sm">
+                        🔄 مزامنة مع الخادم
+                    </button>
+                    <div class="w-12 h-12 rounded-full bg-amber-500/20 flex items-center justify-center text-2xl">
+                        ⚡
+                    </div>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-2xl p-6 mb-6 border border-amber-500/30">
+                <h3 class="text-xl font-bold mb-4 text-amber-400">إضافة أستاذ جديد</h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <input type="text" id="newTeacherName" placeholder="اسم الأستاذ" class="input-field p-4 rounded-xl">
+                    <input type="text" id="newTeacherSubject" placeholder="المادة" class="input-field p-4 rounded-xl">
+                    <input type="text" id="newTeacherUser" placeholder="اسم المستخدم" class="input-field p-4 rounded-xl">
+                    <input type="password" id="newTeacherPass" placeholder="كلمة المرور" class="input-field p-4 rounded-xl">
+                    <button onclick="addTeacher()" class="btn-primary py-4 rounded-xl font-bold bg-gradient-to-r from-amber-500 to-orange-600 md:col-span-2">
+                        ➕ إضافة الأستاذ
+                    </button>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-2xl p-6">
+                <div class="flex justify-between items-center mb-4">
+                    <h3 class="text-xl font-bold">قائمة الأساتذة</h3>
+                    <span class="text-sm text-slate-400" id="teacherCount">0 أستاذ</span>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" id="teachersList"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Teacher Dashboard -->
+    <section id="teacherDashboard" class="hidden-section min-h-screen p-4">
+        <div class="glass-panel rounded-3xl p-6 w-full max-w-4xl mx-auto">
+            <div class="flex justify-between items-center mb-8">
+                <button onclick="logout()" class="px-6 py-2 rounded-full bg-red-500/20 text-red-400 border border-red-500/50 hover:bg-red-500/30 transition">
+                    تسجيل الخروج
+                </button>
+                <div class="text-center">
+                    <h2 class="text-3xl font-bold text-violet-400" id="teacherName">لوحة الأستاذ</h2>
+                    <p class="text-sm text-slate-400" id="teacherSubject"></p>
+                </div>
+                <div class="w-12 h-12 rounded-full bg-violet-500/20 flex items-center justify-center text-2xl">
+                    👨‍🏫
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-2xl p-8 mb-6 border border-violet-500/30 text-center">
+                <h3 class="text-xl font-bold mb-4 text-violet-400">QR Code اليومي</h3>
+                <div class="qr-display mb-4">
+                    <canvas id="qrCanvas" width="250" height="250"></canvas>
+                </div>
+                <p class="text-sm text-slate-400 mb-4">يتغير يومياً - اعرضه للطلاب</p>
+                <button onclick="regenerateQR()" class="px-6 py-2 rounded-full bg-violet-500/20 text-violet-400 border border-violet-500/50 hover:bg-violet-500/30 transition">
+                    🔄 تجديد
+                </button>
+            </div>
+
+            <div class="glass-panel rounded-2xl p-6">
+                <h3 class="text-xl font-bold mb-4">سجل الحضور</h3>
+                <div id="teacherAttendanceList" class="space-y-2 max-h-96 overflow-y-auto"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Student Dashboard -->
+    <section id="studentDashboard" class="hidden-section min-h-screen p-4">
+        <div class="glass-panel rounded-3xl p-6 w-full max-w-4xl mx-auto">
+            <div class="flex justify-between items-center mb-8">
+                <button onclick="logout()" class="px-6 py-2 rounded-full bg-red-500/20 text-red-400 border border-red-500/50 hover:bg-red-500/30 transition">
+                    تسجيل الخروج
+                </button>
+                <div class="text-center">
+                    <h2 class="text-3xl font-bold text-emerald-400">بوابة الطالب</h2>
+                    <p class="text-emerald-300 font-bold text-lg" id="studentDisplayName"></p>
+                </div>
+                <div class="w-12 h-12 rounded-full bg-emerald-500/20 flex items-center justify-center text-2xl">
+                    🎓
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-2xl p-4 mb-6">
+                <h4 class="text-lg font-bold mb-3 text-cyan-400 flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
+                    الأساتذة المتاحين:
+                </h4>
+                <div id="availableTeachersList" class="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-48 overflow-y-auto">
+                    <p class="text-slate-500 text-sm col-span-2 text-center py-4">جاري التحميل...</p>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-2xl p-4 mb-6">
+                <div class="flex justify-between items-center mb-4">
+                    <h3 class="text-lg font-bold text-emerald-400">مسح QR Code للحضور</h3>
+                    <button onclick="toggleCamera()" id="cameraBtn" class="px-4 py-2 rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/50 hover:bg-emerald-500/30 transition">
+                        📷 فتح الكاميرا
+                    </button>
+                </div>
+
+                <div id="scannerContainer" class="scanner-container rounded-xl overflow-hidden relative" style="height: 0; transition: height 0.3s;">
+                    <div id="qr-reader">
+                        <video id="qr-video" playsinline></video>
+                        <div class="qr-overlay">
+                            <div class="qr-corners">
+                                <div class="corner corner-tl"></div>
+                                <div class="corner corner-tr"></div>
+                                <div class="corner corner-bl"></div>
+                                <div class="corner corner-br"></div>
+                            </div>
+                            <div class="scan-line"></div>
+                        </div>
+                    </div>
+                    
+                    <div class="zoom-controls">
+                        <button class="zoom-btn" onclick="zoomCamera(0.2)">+</button>
+                        <button class="zoom-btn" onclick="zoomCamera(-0.2)">−</button>
+                    </div>
+                    
+                    <div class="absolute top-4 left-4 bg-black/70 px-3 py-1 rounded-full text-xs font-mono">
+                        Zoom: <span id="zoomLevel">1.0</span>x
+                    </div>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-2xl p-6">
+                <h3 class="text-xl font-bold mb-4 text-emerald-400">سجل حضوري</h3>
+                <div id="studentHistory" class="space-y-2 max-h-60 overflow-y-auto"></div>
+            </div>
+        </div>
+    </section>
+
+    <script>
+        // ==================== OFFLINE DATABASE ====================
+        const LocalDB = {
+            data: {
+                developers: [{id: 'dev1', username: 'mhmad', password: '1'}],
+                teachers: [],
+                students: [],
+                attendance: [],
+                pendingSync: [] // للعمليات في وضع Offline تنتظر المزامنة
+            },
+            
+            init() {
+                const saved = localStorage.getItem('attendanceDB');
+                if (saved) {
+                    this.data = JSON.parse(saved);
+                } else {
+                    this.save();
+                }
+            },
+            
+            save() {
+                localStorage.setItem('attendanceDB', JSON.stringify(this.data));
+                this.updatePendingBadge();
+            },
+            
+            get(key) {
+                return this.data[key] || [];
+            },
+            
+            set(key, value) {
+                this.data[key] = value;
+                this.save();
+            },
+            
+            add(key, item) {
+                if (!this.data[key]) this.data[key] = [];
+                item._localId = Date.now().toString();
+                item._synced = isServerMode && isOnline;
+                this.data[key].push(item);
+                this.save();
+                return item;
+            },
+            
+            delete(key, id) {
+                this.data[key] = this.data[key].filter(item => 
+                    (item._localId || item.id) !== id
+                );
+                this.save();
+            },
+            
+            addPending(operation) {
+                this.data.pendingSync.push({
+                    ...operation,
+                    timestamp: Date.now()
+                });
+                this.save();
+            },
+            
+            clearPending() {
+                this.data.pendingSync = [];
+                this.save();
+            },
+            
+            updatePendingBadge() {
+                const count = this.data.pendingSync.length;
+                const badge = document.getElementById('pendingCount');
+                if (badge) {
+                    badge.textContent = count;
+                    badge.classList.toggle('hidden', count === 0);
+                }
+            }
+        };
+
+        // ==================== GLOBAL STATE ====================
+        let appMode = 'local'; // 'local' أو 'server'
+        let isServerMode = false;
+        let isOnline = false;
+        let SERVER_URL = '';
+        let socket = null;
+        let currentUser = null;
+        let currentRole = null;
+        let videoStream = null;
+        let scanInterval = null;
+        let currentZoom = 1;
+        let allTeachers = [];
+
+        // ==================== INITIALIZATION ====================
+        LocalDB.init();
+
+        function toggleMode(mode) {
+            appMode = mode;
+            document.getElementById('serverInput').classList.toggle('hidden', mode === 'local');
+        }
+
+        function startApp() {
+            document.getElementById('serverConfig').style.display = 'none';
+            document.getElementById('loginSection').classList.remove('hidden');
+            
+            if (appMode === 'server') {
+                SERVER_URL = document.getElementById('serverUrl').value || 'http://localhost:3000';
+                connectToServer();
+            } else {
+                setupLocalMode();
+            }
+        }
+
+        function setupLocalMode() {
+            isServerMode = false;
+            isOnline = false;
+            updateUI();
+            showNotification('✓ وضع Offline - البيانات محلية');
+        }
+
+        function connectToServer() {
+            isServerMode = true;
+            
+            try {
+                socket = io(SERVER_URL);
+                
+                socket.on('connect', () => {
+                    isOnline = true;
+                    updateUI();
+                    showNotification('🌐 متصل بالخادم - المزامنة نشطة');
+                    syncPendingData();
+                });
+                
+                socket.on('disconnect', () => {
+                    isOnline = false;
+                    updateUI();
+                    showNotification('⚠️ انقطع الاتصال - العمل Offline مؤقتاً', true);
+                });
+                
+                // Real-time updates
+                socket.on('teacherAdded', (teacher) => {
+                    showNotification(`📢 أستاذ جديد: ${teacher.name}`);
+                    if (currentRole === 'student') loadAvailableTeachers();
+                    if (currentRole === 'developer') loadDevelopersTeachers();
+                });
+                
+                socket.on('teacherDeleted', () => {
+                    if (currentRole === 'student') loadAvailableTeachers();
+                    if (currentRole === 'developer') loadDevelopersTeachers();
+                });
+                
+            } catch (err) {
+                showNotification('❌ فشل الاتصال - التبديل لوضع Offline', true);
+                setupLocalMode();
+            }
+        }
+
+        function toggleConnectionMode() {
+            if (isServerMode && !isOnline) {
+                // محاولة إعادة الاتصال
+                connectToServer();
+            }
+        }
+
+        function updateUI() {
+            const status = document.getElementById('connStatus');
+            const dot = document.getElementById('connDot');
+            const text = document.getElementById('connText');
+            const modeInd = document.getElementById('modeIndicator');
+            const modeDisplay = document.getElementById('modeDisplay');
+            const syncBtn = document.getElementById('syncBtn');
+            const devText = document.getElementById('devModeText');
+            
+            if (isServerMode && isOnline) {
+                status.className = 'connection-status online';
+                dot.classList.add('animate-pulse');
+                text.textContent = 'متصل بالخادم';
+                modeInd.className = 'mode-indicator server';
+                modeInd.textContent = '🌐 متصل - المزامنة نشطة';
+                modeDisplay.textContent = 'وضع Online - متصل بالخادم';
+                if (syncBtn) syncBtn.classList.remove('hidden');
+                if (devText) devText.textContent = 'وضع Online - البيانات متزامنة';
+            } else if (isServerMode && !isOnline) {
+                status.className = 'connection-status offline';
+                dot.classList.remove('animate-pulse');
+                text.textContent = 'غير متصل (انقر للمحاولة)';
+                modeInd.className = 'mode-indicator local';
+                modeInd.textContent = '💾 Offline - في انتظار الاتصال';
+                modeDisplay.textContent = 'وضع Offline مؤقت - سيتم المزامنة لاحقاً';
+                if (syncBtn) syncBtn.classList.add('hidden');
+                if (devText) devText.textContent = 'وضع Offline - سيتم المزامنة عند العودة';
+            } else {
+                status.className = 'connection-status offline';
+                text.textContent = 'وضع محلي (Offline)';
+                modeInd.className = 'mode-indicator local';
+                modeInd.textContent = '💾 وضع محلي - البيانات في هذا الجهاز فقط';
+                modeDisplay.textContent = 'وضع Offline - لا مزامنة';
+                if (syncBtn) syncBtn.classList.add('hidden');
+                if (devText) devText.textContent = 'وضع محلي - البيانات في هذا الجهاز فقط';
+            }
+        }
+
+        // ==================== API & SYNC ====================
+        async function api(endpoint, method = 'GET', data = null) {
+            if (!isServerMode || !isOnline) {
+                throw new Error('Offline');
+            }
+            
+            const res = await fetch(`${SERVER_URL}${endpoint}`, {
+                method,
+                headers: {'Content-Type': 'application/json'},
+                body: data ? JSON.stringify(data) : null
+            });
+            
+            if (!res.ok) throw new Error('API Error');
+            return await res.json();
+        }
+
+        async function syncPendingData() {
+            if (!isServerMode || !isOnline) return;
+            
+            const pending = LocalDB.get('pendingSync');
+            if (pending.length === 0) return;
+            
+            showNotification(`🔄 جاري مزامنة ${pending.length} عملية...`);
+            
+            for (const op of pending) {
+                try {
+                    if (op.type === 'teacher') {
+                        await api('/api/teachers', 'POST', op.data);
+                    } else if (op.type === 'attendance') {
+                        await api('/api/attendance', 'POST', op.data);
+                    }
+                } catch (err) {
+                    console.error('Sync failed:', op);
+                }
+            }
+            
+            LocalDB.clearPending();
+            showNotification('✅ تمت المزامنة بنجاح');
+            
+            // Refresh data
+            if (currentRole === 'developer') loadDevelopersTeachers();
+            if (currentRole === 'student') loadAvailableTeachers();
+        }
+
+        async function syncWithServer() {
+            if (!isServerMode) {
+                showNotification('أنت في وضع Offline محلي', true);
+                return;
+            }
+            await syncPendingData();
+        }
+
+        // ==================== UI FUNCTIONS ====================
+        function showNotification(msg, isError = false) {
+            const notif = document.getElementById('notification');
+            notif.textContent = msg;
+            notif.className = 'notification ' + (isError ? 'error' : '') + ' show';
+            setTimeout(() => notif.classList.remove('show'), 3000);
+        }
+
+        function selectRole(role) {
+            currentRole = role;
+            document.querySelectorAll('.role-card').forEach(c => c.classList.remove('active'));
+            event.currentTarget.classList.add('active');
+            document.getElementById('loginForms').classList.remove('hidden');
+            document.querySelectorAll('.hidden-section').forEach(s => s.classList.remove('visible'));
+            document.getElementById(role + 'Login').classList.add('visible');
+        }
+
+        // ==================== DEVELOPER FUNCTIONS ====================
+        async function loginDeveloper() {
+            const username = document.getElementById('devUsername').value;
+            const password = document.getElementById('devPassword').value;
+            
+            try {
+                if (isServerMode && isOnline) {
+                    const result = await api('/api/dev/login', 'POST', {username, password});
+                    currentUser = result;
+                } else {
+                    // Local login
+                    const devs = LocalDB.get('developers');
+                    const dev = devs.find(d => d.username === username && d.password === password);
+                    if (!dev) throw new Error('Invalid');
+                    currentUser = dev;
+                }
+                
+                showDashboard('developer');
+                loadDevelopersTeachers();
+                showNotification('مرحباً أيها المطور!');
+            } catch (err) {
+                showNotification('بيانات خاطئة', true);
+            }
+        }
+
+        async function loadDevelopersTeachers() {
+            let teachers = [];
+            
+            try {
+                if (isServerMode && isOnline) {
+                    teachers = await api('/api/teachers');
+                } else {
+                    teachers = LocalDB.get('teachers');
+                }
+            } catch (err) {
+                teachers = LocalDB.get('teachers');
+            }
+            
+            allTeachers = teachers;
+            document.getElementById('teacherCount').textContent = `${teachers.length} أستاذ`;
+            
+            const container = document.getElementById('teachersList');
+            container.innerHTML = '';
+            
+            teachers.forEach(teacher => {
+                const isLocal = teacher._localId && !teacher._synced;
+                const card = document.createElement('div');
+                card.className = `teacher-card glass-panel rounded-xl p-4 border ${isLocal ? 'pending-sync border-amber-500/50' : 'border-slate-700'}`;
+                card.innerHTML = `
+                    <div class="flex justify-between items-start mb-2">
+                        <div>
+                            <h4 class="font-bold text-lg text-cyan-400">${teacher.name}</h4>
+                            <p class="text-sm text-slate-400">${teacher.subject}</p>
+                        </div>
+                        <button onclick="deleteTeacher('${teacher._localId || teacher._id || teacher.id}')" class="text-red-400 hover:text-red-300 text-xl">🗑️</button>
+                    </div>
+                    <div class="text-xs text-slate-500 font-mono">${teacher.username}</div>
+                    ${isLocal ? '<div class="mt-2 text-xs text-amber-400">⏳ في انتظار المزامنة</div>' : ''}
+                    ${teacher.barcodeCode ? '<div class="mt-2 text-xs text-emerald-400">✓ QR نشط</div>' : ''}
+                `;
+                container.appendChild(card);
+            });
+        }
+
+        async function addTeacher() {
+            const name = document.getElementById('newTeacherName').value;
+            const subject = document.getElementById('newTeacherSubject').value;
+            const username = document.getElementById('newTeacherUser').value;
+            const password = document.getElementById('newTeacherPass').value;
+            
+            if (!name || !subject || !username || !password) {
+                showNotification('املأ جميع الحقول', true);
+                return;
+            }
+            
+            const teacherData = {name, subject, username, password};
+            
+            try {
+                if (isServerMode && isOnline) {
+                    // Save to server
+                    await api('/api/teachers', 'POST', teacherData);
+                    showNotification('✅ تم إضافة الأستاذ للخادم - يظهر للجميع!');
+                } else {
+                    // Save locally
+                    const existing = LocalDB.get('teachers').find(t => t.username === username);
+                    if (existing) {
+                        showNotification('اسم المستخدم موجود', true);
+                        return;
+                    }
+                    
+                    LocalDB.add('teachers', teacherData);
+                    
+                    if (isServerMode) {
+                        // Queue for later sync
+                        LocalDB.addPending({type: 'teacher', data: teacherData});
+                        showNotification('💾 تم الحفظ محلياً - سيتم المزامنة عند الاتصال');
+                    } else {
+                        showNotification('💾 تم الحفظ محلياً (وضع Offline)');
+                    }
+                }
+                
+                // Clear inputs
+                ['newTeacherName', 'newTeacherSubject', 'newTeacherUser', 'newTeacherPass'].forEach(id => {
+                    document.getElementById(id).value = '';
+                });
+                
+                loadDevelopersTeachers();
+                
+            } catch (err) {
+                showNotification('خطأ في الإضافة', true);
+            }
+        }
+
+        async function deleteTeacher(id) {
+            if (!confirm('حذف الأستاذ؟')) return;
+            
+            try {
+                if (isServerMode && isOnline) {
+                    await api(`/api/teachers/${id}`, 'DELETE');
+                }
+                
+                LocalDB.delete('teachers', id);
+                loadDevelopersTeachers();
+                showNotification('تم الحذف');
+            } catch (err) {
+                showNotification('خطأ في الحذف', true);
+            }
+        }
+
+        // ==================== TEACHER FUNCTIONS ====================
+        async function loginTeacher() {
+            const username = document.getElementById('teacherUsername').value;
+            const password = document.getElementById('teacherPassword').value;
+            
+            try {
+                let teacher = null;
+                
+                if (isServerMode && isOnline) {
+                    teacher = await api('/api/teacher/login', 'POST', {username, password});
+                } else {
+                    // Local login
+                    const teachers = LocalDB.get('teachers');
+                    teacher = teachers.find(t => t.username === username && t.password === password);
+                }
+                
+                if (!teacher) throw new Error('Not found');
+                
+                currentUser = teacher;
+                showDashboard('teacher');
+                document.getElementById('teacherName').textContent = teacher.name;
+                document.getElementById('teacherSubject').textContent = teacher.subject;
+                generateQR();
+                loadTeacherAttendance();
+                
+            } catch (err) {
+                showNotification('بيانات خاطئة', true);
+            }
+        }
+
+        function generateQR() {
+            const canvas = document.getElementById('qrCanvas');
+            const ctx = canvas.getContext('2d');
+            
+            // Clear
+            ctx.fillStyle = 'white';
+            ctx.fillRect(0, 0, 250, 250);
+            
+            // Generate data
+            const today = new Date().toDateString();
+            const code = `${currentUser.username}_${today}_${Date.now()}`;
+            currentUser.todayCode = code;
+            
+            // Draw QR pattern (simplified - use library in production)
+            ctx.fillStyle = 'black';
+            const cell = 12.5;
+            for (let i = 0; i < 20; i++) {
+                for (let j = 0; j < 20; j++) {
+                    // Position patterns (corners)
+                    if ((i < 7 && j < 7) || (i > 12 && j < 7) || (i < 7 && j > 12)) {
+                        if (i === 0 || i === 6 || j === 0 || j === 6 || (i > 1 && i < 5 && j > 1 && j < 5)) {
+                            ctx.fillRect(i * cell, j * cell, cell, cell);
+                        }
+                    } else if (Math.random() > 0.5) {
+                        ctx.fillRect(i * cell, j * cell, cell, cell);
+                    }
+                }
+            }
+            
+            // Save locally
+            const teachers = LocalDB.get('teachers');
+            const idx = teachers.findIndex(t => t.username === currentUser.username);
+            if (idx !== -1) {
+                teachers[idx].barcodeCode = code;
+                teachers[idx].barcodeDate = new Date().toISOString();
+                LocalDB.set('teachers', teachers);
+            }
+            
+            // Sync if online
+            if (isServerMode && isOnline) {
+                api('/api/teacher/barcode', 'POST', {
+                    teacherId: currentUser._id || currentUser._localId,
+                    code: code,
+                    date: new Date()
+                }).catch(() => {});
+            }
+        }
+
+        function regenerateQR() {
+            generateQR();
+            showNotification('🔄 تم تجديد QR Code');
+        }
+
+        async function loadTeacherAttendance() {
+            let records = [];
+            
+            try {
+                if (isServerMode && isOnline) {
+                    records = await api(`/api/attendance/teacher/${currentUser._id || currentUser._localId}`);
+                } else {
+                    records = LocalDB.get('attendance').filter(a => 
+                        a.teacherId === (currentUser._id || currentUser._localId)
+                    );
+                }
+            } catch (err) {
+                records = LocalDB.get('attendance').filter(a => 
+                    a.teacherId === (currentUser._id || currentUser._localId)
+                );
+            }
+            
+            const container = document.getElementById('teacherAttendanceList');
+            container.innerHTML = '';
+            
+            if (records.length === 0) {
+                container.innerHTML = '<p class="text-center text-slate-500 py-4">لا يوجد حضور</p>';
+                return;
+            }
+            
+            records.forEach(rec => {
+                const div = document.createElement('div');
+                div.className = 'flex justify-between items-center p-3 bg-slate-800/50 rounded-lg';
+                div.innerHTML = `
+                    <div>
+                        <div class="font-bold">${rec.studentName || rec.studentId?.fullName || 'طالب'}</div>
+                        <div class="text-xs text-slate-400">${new Date(rec.date).toLocaleDateString('ar-SA')}</div>
+                    </div>
+                    <div class="text-emerald-400 font-mono">${rec.time}</div>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        // ==================== STUDENT FUNCTIONS ====================
+        async function registerStudent() {
+            const fullName = document.getElementById('studentFullName').value;
+            const username = document.getElementById('studentUsername').value;
+            const password = document.getElementById('studentPassword').value;
+            
+            try {
+                let student = null;
+                
+                if (isServerMode && isOnline) {
+                    student = await api('/api/students', 'POST', {fullName, username, password});
+                } else {
+                    // Local
+                    const students = LocalDB.get('students');
+                    const existing = students.find(s => s.username === username);
+                    
+                    if (existing) {
+                        if (existing.password !== password) {
+                            showNotification('كلمة المرور خاطئة', true);
+                            return;
+                        }
+                        student = existing;
+                    } else {
+                        student = LocalDB.add('students', {fullName, username, password});
+                    }
+                }
+                
+                currentUser = student;
+                showDashboard('student');
+                document.getElementById('studentDisplayName').textContent = student.fullName || student.full_name;
+                loadAvailableTeachers();
+                loadStudentHistory();
+                showNotification('تم تسجيل الدخول!');
+                
+            } catch (err) {
+                showNotification('خطأ في البيانات', true);
+            }
+        }
+
+        async function loadAvailableTeachers() {
+            let teachers = [];
+            
+            try {
+                if (isServerMode && isOnline) {
+                    teachers = await api('/api/teachers');
+                } else {
+                    teachers = LocalDB.get('teachers');
+                }
+            } catch (err) {
+                teachers = LocalDB.get('teachers');
+            }
+            
+            allTeachers = teachers;
+            
+            const container = document.getElementById('availableTeachersList');
+            container.innerHTML = '';
+            
+            const today = new Date().toDateString();
+            
+            teachers.forEach(teacher => {
+                const hasQR = teacher.barcodeCode && 
+                    new Date(teacher.barcodeDate).toDateString() === today;
+                
+                const div = document.createElement('div');
+                div.className = `p-3 rounded-lg border ${hasQR ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-slate-700 bg-slate-800/30'}`;
+                div.innerHTML = `
+                    <div class="flex justify-between items-center">
+                        <div>
+                            <div class="font-bold ${hasQR ? 'text-emerald-400' : 'text-slate-400'}">${teacher.name}</div>
+                            <div class="text-xs text-slate-500">${teacher.subject}</div>
+                        </div>
+                        ${hasQR ? '<span class="text-emerald-400 text-xs animate-pulse">● جاهز</span>' : '<span class="text-slate-600 text-xs">غير نشط</span>'}
+                    </div>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        async function loadStudentHistory() {
+            let records = [];
+            const studentId = currentUser._id || currentUser._localId;
+            
+            try {
+                if (isServerMode && isOnline) {
+                    records = await api(`/api/attendance/student/${studentId}`);
+                } else {
+                    records = LocalDB.get('attendance').filter(a => a.studentId === studentId);
+                }
+            } catch (err) {
+                records = LocalDB.get('attendance').filter(a => a.studentId === studentId);
+            }
+            
+            const container = document.getElementById('studentHistory');
+            container.innerHTML = '';
+            
+            if (records.length === 0) {
+                container.innerHTML = '<p class="text-center text-slate-500 py-4">لا يوجد سجل</p>';
+                return;
+            }
+            
+            records.forEach(rec => {
+                const div = document.createElement('div');
+                div.className = 'flex justify-between items-center p-3 bg-slate-800/50 rounded-lg';
+                div.innerHTML = `
+                    <div>
+                        <div class="font-bold text-emerald-400">${rec.teacherName || rec.teacherId?.name}</div>
+                        <div class="text-xs text-slate-400">${rec.teacherId?.subject || ''}</div>
+                    </div>
+                    <div class="text-left">
+                        <div class="text-sm font-mono">${rec.time}</div>
+                        <div class="text-xs text-slate-500">${new Date(rec.date).toLocaleDateString('ar-SA')}</div>
+                    </div>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        // ==================== QR SCANNER ====================
+        function toggleCamera() {
+            const container = document.getElementById('scannerContainer');
+            const btn = document.getElementById('cameraBtn');
+            
+            if (videoStream) {
+                stopCamera();
+                container.style.height = '0';
+                btn.textContent = '📷 فتح الكاميرا';
+            } else {
+                startCamera();
+                container.style.height = '400px';
+                btn.textContent = '⛔ إيقاف الكاميرا';
+            }
+        }
+
+        async function startCamera() {
+            try {
+                videoStream = await navigator.mediaDevices.getUserMedia({
+                    video: { 
+                        facingMode: 'environment',
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 }
+                    }
+                });
+                
+                const video = document.getElementById('qr-video');
+                video.srcObject = videoStream;
+                video.play();
+                
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                
+                scanInterval = setInterval(() => {
+                    if (video.readyState !== video.HAVE_ENOUGH_DATA) return;
+                    
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                    
+                    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                    const code = jsQR(imageData.data, imageData.width, imageData.height);
+                    
+                    if (code) {
+                        handleScannedCode(code.data);
+                    }
+                }, 100);
+                
+                showNotification('📷 وجه الكاميرا نحو QR Code');
+                
+            } catch (err) {
+                showNotification('تعذر تشغيل الكاميرا', true);
+            }
+        }
+
+        function stopCamera() {
+            if (videoStream) {
+                videoStream.getTracks().forEach(t => t.stop());
+                videoStream = null;
+            }
+            if (scanInterval) {
+                clearInterval(scanInterval);
+                scanInterval = null;
+            }
+        }
+
+        function zoomCamera(delta) {
+            currentZoom = Math.max(0.5, Math.min(3, currentZoom + delta));
+            document.getElementById('zoomLevel').textContent = currentZoom.toFixed(1);
+            document.getElementById('qr-video').style.transform = `scale(${currentZoom})`;
+        }
+
+        async function handleScannedCode(data) {
+            if (window.scanCooldown) return;
+            window.scanCooldown = true;
+            setTimeout(() => window.scanCooldown = false, 3000);
+            
+            const parts = data.split('_');
+            if (parts.length < 2) {
+                showNotification('QR غير صالح', true);
+                return;
+            }
+            
+            const teacherUsername = parts[0];
+            const qrDate = parts[1];
+            const today = new Date().toDateString();
+            
+            if (qrDate !== today) {
+                showNotification('⚠️ هذا الكود قديم', true);
+                return;
+            }
+            
+            const teacher = allTeachers.find(t => t.username === teacherUsername);
+            if (!teacher) {
+                showNotification('الأستاذ غير مسجل', true);
+                return;
+            }
+            
+            // Check if already attended
+            const studentId = currentUser._id || currentUser._localId;
+            const teacherId = teacher._id || teacher._localId || teacher.id;
+            
+            const existing = LocalDB.get('attendance').find(a => 
+                a.studentId === studentId &&
+                a.teacherId === teacherId &&
+                new Date(a.date).toDateString() === today
+            );
+            
+            if (existing) {
+                showNotification('✓ مسجل مسبقاً اليوم', true);
+                return;
+            }
+            
+            // Record attendance
+            const record = {
+                studentId: studentId,
+                studentName: currentUser.fullName || currentUser.full_name,
+                teacherId: teacherId,
+                teacherName: teacher.name,
+                date: new Date().toISOString(),
+                time: new Date().toLocaleTimeString('ar-SA')
+            };
+            
+            LocalDB.add('attendance', record);
+            
+            // Sync if online
+            if (isServerMode && isOnline) {
+                try {
+                    await api('/api/attendance', 'POST', {
+                        studentId: studentId,
+                        teacherId: teacherId
+                    });
+                } catch (err) {
+                    LocalDB.addPending({type: 'attendance', data: {studentId, teacherId}});
+                }
+            } else if (isServerMode) {
+                LocalDB.addPending({type: 'attendance', data: {studentId, teacherId}});
+            }
+            
+            showNotification(`✅ حضورك في ${teacher.subject} مسجل!`);
+            loadStudentHistory();
+        }
+
+        // ==================== NAVIGATION ====================
+        function showDashboard(role) {
+            document.getElementById('loginSection').style.display = 'none';
+            document.querySelectorAll('.hidden-section').forEach(s => s.classList.remove('visible'));
+            document.getElementById(role + 'Dashboard').classList.add('visible');
+        }
+
+        function logout() {
+            currentUser = null;
+            currentRole = null;
+            stopCamera();
+            
+            document.querySelectorAll('.hidden-section').forEach(s => s.classList.remove('visible'));
+            document.getElementById('loginSection').style.display = 'flex';
+            document.querySelectorAll('input').forEach(i => i.value = '');
+            document.querySelectorAll('.role-card').forEach(c => c.classList.remove('active'));
+            document.getElementById('loginForms').classList.add('hidden');
+        }
+
+        // Service Worker for true Offline support
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('data:text/javascript,' + encodeURIComponent(`
+                self.addEventListener('install', e => self.skipWaiting());
+                self.addEventListener('activate', e => self.clients.claim());
+                self.addEventListener('fetch', e => {
+                    e.respondWith(
+                        fetch(e.request).catch(() => caches.match(e.request))
+                    );
+                });
+            `)).catch(() => {});
+        }
+    </script>
+</body>
+</html>
